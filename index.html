@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Telegram Racing</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101827;color:#fff;font-family:system-ui,Arial;display:flex;justify-content:center;min-height:100vh}
+.game{width:min(100%,480px);padding:14px;display:flex;flex-direction:column;gap:12px}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:23px;margin:0}.stats{display:flex;gap:10px;font-weight:700}.pill{background:#243249;padding:8px 12px;border-radius:12px}
+canvas{width:100%;height:auto;aspect-ratio:3/4;background:#263b32;border:3px solid #52647a;border-radius:18px;display:block;touch-action:none}
+.garage-toggle{height:46px;border:0;border-radius:14px;background:#f0a52b;color:#241503;font-size:16px;font-weight:800}
+.color-panel{display:none;background:#1b2940;border:1px solid #34445d;border-radius:14px;padding:12px}
+.color-panel.open{display:block}
+.color-title{font-size:14px;font-weight:800;margin:0 0 10px}
+.color-options{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.color-choice{border:2px solid transparent;border-radius:10px;background:#293a54;color:#fff;padding:9px 5px;font:700 13px system-ui;display:flex;align-items:center;justify-content:center;gap:7px}
+.color-choice.selected{border-color:#fff;box-shadow:0 0 0 2px #2878e8}
+.color-dot{width:16px;height:16px;border-radius:50%;border:1px solid #ffffff66;flex:none}
+.controls{display:flex;gap:14px}.controls button{flex:1;height:66px;border:0;border-radius:16px;background:#2878e8;color:white;font-size:28px;font-weight:800;box-shadow:0 5px #1552a8;touch-action:none}
+.controls button:active{transform:translateY(3px);box-shadow:0 2px #1552a8}
+#start{height:48px;border:0;border-radius:14px;background:#27b56b;color:#061b10;font-size:17px;font-weight:800}
+.hint{text-align:center;color:#b9c7d9;font-size:13px;margin:0}
+</style>
+</head>
+<body>
+<main class="game">
+<header><h1>🏁 Telegram Racing</h1><div class="stats"><span class="pill">⭐ <b id="score">0</b></span><span class="pill">🪙 <b id="coins">0</b></span></div></header>
+<canvas id="game" width="360" height="480" aria-label="Гоночная трасса"></canvas>
+<button id="garageToggle" class="garage-toggle" type="button" aria-expanded="false">🚗 Гараж</button>
+<section class="color-panel" id="garagePanel" aria-label="Выбор цвета машинки">
+  <p class="color-title">🎨 Цвет машинки</p>
+  <div class="color-options" id="colorOptions">
+    <button class="color-choice" data-color="#ef4444"><span class="color-dot" style="background:#ef4444"></span>Красный</button>
+    <button class="color-choice" data-color="#3b82f6"><span class="color-dot" style="background:#3b82f6"></span>Синий</button>
+    <button class="color-choice" data-color="#22c55e"><span class="color-dot" style="background:#22c55e"></span>Зелёный</button>
+    <button class="color-choice" data-color="#facc15"><span class="color-dot" style="background:#facc15"></span>Жёлтый</button>
+    <button class="color-choice" data-color="#292929"><span class="color-dot" style="background:#292929"></span>Чёрный</button>
+    <button class="color-choice" data-color="#a855f7"><span class="color-dot" style="background:#a855f7"></span>Фиолетовый</button>
+  </div>
+</section>
+<div class="controls"><button id="left" aria-label="Влево">⬅️</button><button id="right" aria-label="Вправо">➡️</button></div>
+<button id="start">Начать гонку</button>
+<p class="hint">Управляй кнопками или стрелками на клавиатуре. Избегай машин и собирай монеты!</p>
+</main>
+<script>
+const c=document.getElementById('game'),ctx=c.getContext('2d');
+const scoreEl=document.getElementById('score'),coinsEl=document.getElementById('coins'),startBtn=document.getElementById('start');
+const W=360,H=480,road={x:55,w:250};
+const availableCarColors=['#ef4444','#3b82f6','#22c55e','#facc15','#292929','#a855f7'];
+let playerColor=localStorage.getItem('tr_car_color') || '#3b82f6';
+if(!availableCarColors.includes(playerColor)) playerColor='#3b82f6';
+let player={x:163,y:385,w:34,h:58},traffic=[],coins=[],score=0,coinCount=0,speed=3,playing=false,over=false,frame=0,left=false,right=false;
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+const colorButtons=[...document.querySelectorAll('.color-choice')];
+const garageToggle=document.getElementById('garageToggle');
+const garagePanel=document.getElementById('garagePanel');
+garageToggle.addEventListener('click',()=>{
+  const isOpen=garagePanel.classList.toggle('open');
+  garageToggle.setAttribute('aria-expanded',String(isOpen));
+  garageToggle.textContent=isOpen?'✖ Закрыть гараж':'🚗 Гараж';
+});
+function chooseCarColor(color){
+  if(!availableCarColors.includes(color)) return;
+  playerColor=color;
+  localStorage.setItem('tr_car_color',playerColor);
+  colorButtons.forEach(button=>{
+    const selected=button.dataset.color===playerColor;
+    button.classList.toggle('selected',selected);
+    button.setAttribute('aria-pressed',String(selected));
+  });
+  draw();
+}
+colorButtons.forEach(button=>button.addEventListener('click',()=>chooseCarColor(button.dataset.color)));
+chooseCarColor(playerColor);
+let totalCoins = Number(localStorage.getItem('tr_total_coins') || 0);
+let bestScore = Number(localStorage.getItem('tr_best_score') || 0);
+if(tg){ tg.ready(); tg.expand(); try{tg.setHeaderColor('#101827');tg.setBackgroundColor('#101827');}catch(e){} }
+coinsEl.textContent = totalCoins;
+function reset(){player.x=163;traffic=[];coins=[];score=0;coinCount=0;speed=3;frame=0;playing=true;over=false;scoreEl.textContent=0;coinsEl.textContent=0;startBtn.textContent='Гонка идёт…';}
+function car(x,y,color){ctx.fillStyle='#111827';ctx.fillRect(x+3,y+5,28,49);ctx.fillStyle=color;ctx.fillRoundRect?ctx.fillRoundRect(x,y,34,58,8):ctx.fillRect(x,y,34,58);ctx.fillStyle='#bde7ff';ctx.fillRect(x+6,y+9,22,12);ctx.fillStyle='#172033';ctx.fillRect(x+6,y+39,22,10);ctx.fillStyle='#f8fafc';ctx.fillRect(x+4,y+2,7,5);ctx.fillRect(x+23,y+2,7,5);}
+function draw(){
+ ctx.clearRect(0,0,W,H);ctx.fillStyle='#286344';ctx.fillRect(0,0,W,H);
+ ctx.fillStyle='#444b58';ctx.fillRect(road.x,0,road.w,H);
+ ctx.fillStyle='#f4f4f5';ctx.fillRect(road.x,0,5,H);ctx.fillRect(road.x+road.w-5,0,5,H);
+ ctx.strokeStyle='#e7e9ed';ctx.lineWidth=4;ctx.setLineDash([25,22]);ctx.lineDashOffset=-(frame*speed)%47;
+ ctx.beginPath();ctx.moveTo(road.x+road.w/3,0);ctx.lineTo(road.x+road.w/3,H);ctx.moveTo(road.x+2*road.w/3,0);ctx.lineTo(road.x+2*road.w/3,H);ctx.stroke();ctx.setLineDash([]);
+ traffic.forEach(t=>car(t.x,t.y,t.color));
+ coins.forEach(o=>{ctx.fillStyle='#ffd43b';ctx.beginPath();ctx.arc(o.x,o.y,9,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#ad7410';ctx.lineWidth=2;ctx.stroke();});
+ car(player.x,player.y,playerColor);
+ if(!playing){ctx.fillStyle='rgba(4,12,24,.68)';ctx.fillRect(0,0,W,H);ctx.textAlign='center';ctx.fillStyle='white';ctx.font='bold 27px system-ui';ctx.fillText(over?'Гонка окончена!':'Готов к гонке?',W/2,215);ctx.font='16px system-ui';ctx.fillText(over?'Нажми «Ещё раз»':'Нажми «Начать гонку»',W/2,247);}
+}
+function end(){
+ playing=false;over=true;startBtn.textContent='Ещё раз';
+ const finalScore=Math.floor(score/10);
+ bestScore=Math.max(bestScore,finalScore);
+ localStorage.setItem('tr_best_score',String(bestScore));
+ localStorage.setItem('tr_total_coins',String(totalCoins));
+ if(tg){try{tg.HapticFeedback.impactOccurred('heavy');}catch(e){}}
+}
+function update(){
+ if(!playing){draw();return;}
+ frame++;score+=1;if(frame%600===0)speed=Math.min(7,speed+.4);
+ if(left)player.x-=4.5;if(right)player.x+=4.5;player.x=Math.max(road.x+8,Math.min(road.x+road.w-player.w-8,player.x));
+ if(frame%75===0){let lane=[road.x+27,road.x+108,road.x+190][Math.floor(Math.random()*3)];traffic.push({x:lane,y:-65,color:['#ef4444','#f59e0b','#a78bfa'][Math.floor(Math.random()*3)]});}
+ if(frame%105===0)coins.push({x:road.x+25+Math.random()*(road.w-50),y:-15});
+ traffic.forEach(t=>t.y+=speed+1);coins.forEach(o=>o.y+=speed);
+ for(let t of traffic){if(player.x<t.x+30&&player.x+player.w>t.x+4&&player.y<t.y+52&&player.y+player.h>t.y+5){end();break;}}
+ coins=coins.filter(o=>{if(Math.hypot(player.x+17-o.x,player.y+25-o.y)<25){coinCount++;totalCoins++;coinsEl.textContent=totalCoins;localStorage.setItem('tr_total_coins',String(totalCoins));if(tg){try{tg.HapticFeedback.impactOccurred('light');}catch(e){}}return false;}return o.y<H+20;});
+ traffic=traffic.filter(t=>t.y<H+70);scoreEl.textContent=Math.floor(score/10);draw();
+ if(playing)requestAnimationFrame(update);
+}
+function setHold(which,val){if(which==='left')left=val;else right=val;}
+['left','right'].forEach(id=>{let b=document.getElementById(id);b.addEventListener('pointerdown',e=>{e.preventDefault();setHold(id,true)});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>setHold(id,false)));});
+window.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')left=true;if(e.key==='ArrowRight'||e.key==='d')right=true;});
+window.addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='a')left=false;if(e.key==='ArrowRight'||e.key==='d')right=false;});
+startBtn.addEventListener('click',()=>{reset();update();if(tg){try{tg.HapticFeedback.impactOccurred('medium');}catch(e){}}});
+draw();
+</script>
+</body></html>
